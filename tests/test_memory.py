@@ -1,7 +1,7 @@
 import json
 import unittest
 from unittest.mock import patch
-from memory import MemorySystem
+from memory import MemorySystem, compact
 
 
 class MemoryTest(unittest.TestCase):
@@ -104,7 +104,7 @@ class MemoryTest(unittest.TestCase):
             system.add_message({"id": "m1", "ts": "1", "turns": [{"role": "user", "content": "My locker number is 214. My favorite color is blue"}]})
             result = system.answer("What's my locker number?")
         self.assertEqual(result["evidence"], [{"message_id": "m1", "text": "My locker number is 214"}])
-        self.assertEqual(json.loads(model.call_args_list[-1].args[0][-1]["content"])["memory"][0]["message_id"], "m1")
+        self.assertIn(" m1 ", json.loads(model.call_args_list[-1].args[0][-1]["content"])["memory"])
 
     def test_answer_accepts_observed_source_alias(self):
         system = MemorySystem()
@@ -167,8 +167,9 @@ class MemoryTest(unittest.TestCase):
             if "memory" not in messages_arg[-1]["content"]:
                 return {"content": '{"search_terms":["review request"]}'}
             payload = json.loads(messages_arg[-1]["content"])
-            self.assertEqual([row["message_id"] for row in payload["memory"]], ["direct"])
-            self.assertEqual(json.loads(payload["memory"][0]["envelope"])["to"], "@user")
+            self.assertEqual([line.split()[1] for line in payload["memory"].splitlines()], ["direct"])
+            self.assertIn("to:@user", payload["memory"])
+            self.assertIn("directed to user", payload["memory"])
             return {"content": '{"answer":"Ravi asked you to review his draft.","source_ids":["direct"]}'}
         with patch("memory.call_model", side_effect=model_call):
             for message, _ in messages:
@@ -193,7 +194,7 @@ class MemoryTest(unittest.TestCase):
             {"content": '{"answer":"Rohan casually suggested coffee next week.","source_ids":["m011"]}'},
         ]) as model:
             result = system.answer(question)
-        self.assertIn("m011", {row["message_id"] for row in json.loads(model.call_args_list[-1].args[0][-1]["content"])["memory"]})
+        self.assertIn(" m011 ", json.loads(model.call_args_list[-1].args[0][-1]["content"])["memory"])
         self.assertEqual(result["evidence"], [{"message_id": "m011", "text": coffee}])
 
     def test_action_preserves_verified_read_when_later_call_fails(self):
@@ -238,6 +239,22 @@ class MemoryTest(unittest.TestCase):
             result = system.act("Send a reminder", {"tools_url": "http://world/tools"})
         self.assertNotIn("reminder was sent", result["reply"])
         self.assertIn("No app action was taken", result["reply"])
+
+    def test_rare_terms_outrank_common_ones_and_compact_lines_are_short(self):
+        system = MemorySystem()
+        with system.db:
+            for i in range(30):
+                source = system.db.execute("INSERT INTO sources(message_id,ts,passage,attribution,envelope) VALUES (?,?,?,?,?)", (f"n{i}", "2026-11-02T10:00:00+05:30", "Can you send me the update about the plan?", "user", '{"type": "chat"}')).lastrowid
+                claim = system.db.execute("INSERT INTO claims(subject,relation,value,context,validity,status,revised_id,target,derived_from) VALUES (?,?,?,?,?,?,?,?,?)", ("plan", "update", "weekly", "", "", "confirmed", None, "other", "[]")).lastrowid
+                system.db.execute("INSERT INTO evidence VALUES (?,?)", (claim, source))
+            source = system.db.execute("INSERT INTO sources(message_id,ts,passage,attribution,envelope) VALUES (?,?,?,?,?)", ("flight", "2026-11-03T15:00:00+05:30", "Booked my flight to Jaipur, IndiGo 6E 2134", "user", '{"type": "chat"}')).lastrowid
+            claim = system.db.execute("INSERT INTO claims(subject,relation,value,context,validity,status,revised_id,target,derived_from) VALUES (?,?,?,?,?,?,?,?,?)", ("user", "flight", "6E 2134", "", "", "confirmed", None, "other", "[]")).lastrowid
+            system.db.execute("INSERT INTO evidence VALUES (?,?)", (claim, source))
+        top = system._memory("What flight am I taking to Jaipur and what is the update?", limit=800)
+        self.assertEqual(top[0]["message_id"], "flight")
+        line = compact(top[0])
+        self.assertIn("flight", line)
+        self.assertLess(len(line), len(json.dumps(top[0])) / 2)
 
 
 if __name__ == "__main__":

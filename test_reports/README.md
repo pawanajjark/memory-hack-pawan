@@ -16,3 +16,4 @@ Reports describe checks observed in this session on 28 November 2026. Scores fro
 - [Live run after focused fixes](live-run-after-focused-fixes.md)
 - [Forget guard and live run (66.5)](forget-guard.md)
 - [Action loop fixes and live run (75.0)](action-stops.md)
+- [BM25 and compact format (75.7)](bm25-compact.md)
