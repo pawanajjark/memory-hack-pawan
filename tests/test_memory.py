@@ -254,6 +254,9 @@ class MemoryTest(unittest.TestCase):
         self.assertEqual(top[0]["message_id"], "flight")
         line = compact(top[0])
         self.assertIn("flight", line)
+        dated = dict(top[0], context="Priya's engagement", validity="2026-11-14")
+        self.assertIn("about Priya's engagement | applies 2026-11-14", compact(dated))
+        self.assertNotIn("applies", compact(dict(top[0], validity=top[0]["ts"])))
         self.assertLess(len(line), len(json.dumps(top[0])) / 2)
 
 
