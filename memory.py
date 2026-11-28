@@ -24,8 +24,7 @@ APP_WORDS = {"calendar": r"meet|event|calendar|schedul|free|block|move|slot|book
              "email": r"e-?mail|mail|inbox|reply|thread|forward", "docs": r"docs?\b|document|notes?\b|wiki|proposal",
              "tasks": r"ticket|task|jira|issue|bug|sprint|backlog", "reminders": r"remind"}
 # A job's first create of these is refused until the trace holds a matching read (an update beats a duplicate).
-CREATE_READS = {"calendar_create_event": {"calendar_list_events", "calendar_find_free_slots"}, "reminders_create": {"reminders_list"},
-                "tasks_update": {"tasks_list", "tasks_search"}}
+CREATE_READS = {"calendar_create_event": {"calendar_list_events", "calendar_find_free_slots"}, "reminders_create": {"reminders_list"}}  # tasks have no create tool, so tasks_update cannot duplicate
 SELF_WRITES = {"reminders_create", "reminders_complete"}  # addressed to the user, so only entity tokens are blocked
 FORGET_WORDS = re.compile(r"\b(forget|delete|erase|drop|scratch|disregard|remove|never\s?mind|don'?t keep|do not keep|that'?s private|stop remembering)", re.I)
 STRICT_FORGET = re.compile(r"^\s*(?:(?:actually|please|hey|okay|ok)[,\s]+)*(?:forget|delete|erase)\b", re.I)  # unmistakable commands: never guess when the classifier is down

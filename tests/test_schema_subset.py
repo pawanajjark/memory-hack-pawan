@@ -78,11 +78,11 @@ class SearchBeforeCreateTest(unittest.TestCase):
         _, _, posts, _ = run("Block gym on the calendar", responses)
         self.assertEqual(posts, ["calendar_find_free_slots", "calendar_create_event", "slack_send_message"])
 
-    def test_reminder_and_task_writes_need_their_own_reads(self):
-        responses = [call("reminders_create", {"text": "x"}, "a"), call("tasks_update", {"key": "T-1"}, "b"), call("tasks_search", {"query": "x"}, "c"),
-                     call("tasks_update", {"key": "T-1"}, "d"), {"role": "assistant", "content": "done"}, {"role": "assistant", "content": "ok"}]
+    def test_reminder_needs_its_own_read_and_task_updates_are_not_guarded(self):
+        responses = [call("reminders_create", {"text": "x"}, "a"), call("tasks_update", {"key": "T-1"}, "b"), call("reminders_list", {}, "c"),
+                     call("reminders_create", {"text": "x"}, "d"), {"role": "assistant", "content": "done"}, {"role": "assistant", "content": "ok"}]
         _, _, posts, _ = run("Remind me about the ticket", responses, subset=ALL)
-        self.assertEqual(posts, ["tasks_search", "tasks_update"])
+        self.assertEqual(posts, ["tasks_update", "reminders_list", "reminders_create"])
 
 
 if __name__ == "__main__":
