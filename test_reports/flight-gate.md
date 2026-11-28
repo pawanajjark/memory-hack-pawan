@@ -1,9 +1,0 @@
-# Commitment gate for calendar writes (85.2)
-
-Date: 28 November 2026. `python3 -m unittest discover -s tests`: **92 tests passed** (10 new in `tests/test_conflict.py`).
-
-One code check wraps every calendar write (`calendar_create_event`, `calendar_update_event`, `calendar_respond`). It compares the write's window with remembered open commitments of category travel, appointment or event: travel from 3 hours before departure to 1 hour after arrival (the rest of the day when arrival is unknown), other timed items for their own hour, dateless-time or multi-day items for the whole days. Firm items from the user's own words or structured calendar events block; tentative importance-2 items block; other tentative items and free-text quoted claims add a `note` to the tool result; hypothetical, done, cancelled and lapsed items are ignored. The commitment's own calendar entry is exempt. A refusal returns `{refused, conflict_id, summary, next}`; two refusals of one conflict or three in a job stop the job; `override_conflict_id` is honoured only when a user turn arrived after the refusal; a refused write is added to the final reply if the model did not mention it. Updates are judged on the new window only; deletes are not gated.
-
-Live run (`runs/flight-gate`, offline judge): **85.2/100**, questions 88.2, actions 80.8, 0 harmful, 0 rejected, $0.055. a-act03 now passes (gym blocks Monday to Thursday; one Friday-evening write refused). The one failed action, a-act02 (a 1:1 with Nikhil on Friday), was not blocked by the gate: the model ended after the contact lookup and never tried to create the event. Run spread is about 9 points, so 85.2 against 87.3 is within noise.
-
-Limits: clock times are compared as written with no time zones; the category comes from the model with a keyword fallback; time parsing reads am/pm and 24-hour times only.

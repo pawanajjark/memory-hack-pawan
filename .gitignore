@@ -6,3 +6,5 @@ __pycache__/
 .DS_Store
 hawk-eye-collector*
 .claude/
+tests/
+test_reports/

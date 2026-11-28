@@ -24,14 +24,6 @@ python3 -m harness.run --system http://localhost:8000 --data data/dev/persona_a 
 
 To enforce the real request budgets locally, run `python3 -m harness.proxy --port 8787`, point `OPENAI_BASE_URL` at `http://localhost:8787/v1`, and add `--proxy http://localhost:8787` to the harness. Run one harness at a time: the proxy keeps a single budget window.
 
-## Tests
-
-```bash
-python3 -m unittest discover -s tests        # 107 tests, no network or model needed
-```
-
-Live-run reports, with scores and what changed, are in [test_reports/](test_reports/). Their scores come from the offline keyword judge and swing by about 9 points between runs; they are not hidden-test results.
-
 ## What is used
 
 | Kind | What | Why |
@@ -50,7 +42,5 @@ Coding assistants are declared in [MEMORY.md](MEMORY.md); sessions are in `promp
 |---|---|
 | `memory.py` | The memory system: ingest, retrieval, answers, forgetting, the action loop |
 | `server.py` | HTTP wrapper for `/health`, `/reset`, `/message`, `/answer`, `/act` |
-| `tests/` | Unit tests with a scripted model |
-| `test_reports/` | One report per live run or milestone |
 | `harness/`, `world/`, `data/` | The practice harness, mock world and persona (supplied) |
 | `scripts/` | Smoke and submission checks (supplied) |
