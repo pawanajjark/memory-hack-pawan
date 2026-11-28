@@ -18,3 +18,5 @@ Reports describe checks observed in this session on 28 November 2026. Scores fro
 - [Action loop fixes and live run (75.0)](action-stops.md)
 - [BM25 and compact format (75.7)](bm25-compact.md)
 - [Budgets, classifier fallback and tool loop guards (76.0)](tool-loop.md)
+- [Origin tagging and quoted claims (82.8)](origin-tagging.md)
+- [Ingest design (87.3)](ingest-design.md)
