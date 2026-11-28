@@ -20,3 +20,4 @@ Reports describe checks observed in this session on 28 November 2026. Scores fro
 - [Budgets, classifier fallback and tool loop guards (76.0)](tool-loop.md)
 - [Origin tagging and quoted claims (82.8)](origin-tagging.md)
 - [Ingest design (87.3)](ingest-design.md)
+- [Commitment gate for calendar writes (85.2)](flight-gate.md)
