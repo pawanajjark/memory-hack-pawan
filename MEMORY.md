@@ -8,7 +8,7 @@ One extraction call per message yields **claims**: subject, relation, value, con
 
 ## Schema and retrieval
 
-In-memory SQLite: `sources`, `claims`, `evidence`, `tombstones`. Claims carry `origin` (user_authored, quoted_in_user_turn, assistant, event), `status` (confirmed, tentative, hypothetical, cancelled), dates, `importance` 0-2, `state` (open, done, lapsed, superseded), `revised_id`, `derived_from`, `standing`. Retrieval is BM25 plus one query-expansion call; claims are grouped by revision chain and rendered one compact line each.
+In-memory SQLite: `sources`, `claims`, `evidence`, `entities`, `tombstones` (and `tomb_threads`). Claims carry `origin` (user_authored, quoted_in_user_turn, assistant, event), `status` (confirmed, tentative, hypothetical, cancelled), dates, `importance` 0-2, `state` (open, done, lapsed, superseded), `revised_id`, `derived_from`, `standing`. Retrieval is BM25 plus one query-expansion call; claims are grouped by revision chain and rendered one compact line each.
 
 ## Trust and injection
 
@@ -20,7 +20,7 @@ Code resolves "Saturday", "next week", "the 14th" against the message time and w
 
 ## Recall
 
-The answer must cite retrieved message ids with a supporting passage, otherwise it abstains. Memory is trimmed to the 3,400-token cap before the call.
+The answer must cite retrieved message ids with a supporting passage, otherwise it abstains. Memory is trimmed in steps (10,000 down to 3,500 characters) until the call fits under 3,300 estimated tokens, so a question never needs a retry.
 
 ## Updates and deletes
 
