@@ -13,6 +13,11 @@ def tool(name, arguments, call_id):
 
 
 class ActionLoopTest(unittest.TestCase):
+    def setUp(self):
+        patcher = patch.object(MemorySystem, "_search_terms", return_value=[])  # scripted model calls: no extra search call
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_large_tool_results_are_clipped_to_fit_the_call_cap(self):
         sizes = []
         responses = [tool("email_list", {}, "a"), tool("email_list", {}, "b"), tool("email_list", {}, "c"), {"role": "assistant", "content": "done"}, {"role": "assistant", "content": "Checked email."}]

@@ -5,6 +5,11 @@ from memory import MemorySystem, compact
 
 
 class MemoryTest(unittest.TestCase):
+    def setUp(self):
+        patcher = patch.object(MemorySystem, "_search_terms", return_value=[])  # scripted model calls: no extra search call
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_update_evidence_and_forget(self):
         system = MemorySystem()
         responses = [

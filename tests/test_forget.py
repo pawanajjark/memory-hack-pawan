@@ -38,6 +38,11 @@ def forgotten_offer():
 
 
 class ForgetTest(unittest.TestCase):
+    def setUp(self):
+        patcher = patch.object(MemorySystem, "_search_terms", return_value=[])  # scripted model calls: no extra search call
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_forget_deletes_target_keeps_unrelated_and_stores_no_plaintext(self):
         system = forgotten_offer()
         self.assertEqual(system.db.execute("SELECT subject FROM claims").fetchall(), [("user",)])
