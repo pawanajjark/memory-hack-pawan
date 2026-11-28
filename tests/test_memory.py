@@ -64,8 +64,7 @@ class MemoryTest(unittest.TestCase):
     def test_message_failure_updates_clock(self):
         system = MemorySystem()
         with patch("memory.call_model", side_effect=OSError("gateway unavailable")):
-            with self.assertRaises(OSError):
-                system.add_message({"id": "a", "ts": "2026-11-03T10:00:00+05:30", "turns": []})
+            system.add_message({"id": "a", "ts": "2026-11-03T10:00:00+05:30", "turns": []})  # a failed extraction no longer raises
         self.assertEqual(system.db.execute("SELECT now FROM state").fetchone()[0], "2026-11-03T10:00:00+05:30")
 
     def test_retrieval_includes_revision_and_rejects_unrelated_link(self):

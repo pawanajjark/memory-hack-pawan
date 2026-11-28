@@ -111,6 +111,42 @@ def forget_context(text, width=400):
     return " ... ".join(text[a:b] for a, b in spans)[:3000]
 
 
+TEXT_KEYS = ("text", "body", "subject", "title", "description", "note", "comment", "append")
+
+
+def cut(text, size):
+    """Where to split text: after the last sentence or line end within size characters."""
+    return len(text) if len(text) <= size else max(text.rfind(". ", 0, size), text.rfind("\n", 0, size)) + 1 or size
+
+
+def raw_texts(message):
+    """(text, attribution) for what the user or an app event said; assistant turns are never kept."""
+    if message.get("type") == "event":
+        data = message.get("data") if isinstance(message.get("data"), dict) else {}
+        who = str(data.get("from") or data.get("author") or message.get("source", ""))
+        return [(data[k], who) for k in TEXT_KEYS if isinstance(data.get(k), str) and data[k].strip()]
+    return [(t["content"], "user") for t in message.get("turns", []) if t.get("role") == "user" and isinstance(t.get("content"), str) and t["content"].strip()]
+
+
+def split_long(message, head=12000, piece=2000):
+    """Cut the longest text field to about 3,000 tokens; return the shortened copy and the rest as (text, attribution) pieces."""
+    message = json.loads(json.dumps(message))
+    holders = [t for t in message.get("turns", []) if isinstance(t, dict)] + ([message["data"]] if isinstance(message.get("data"), dict) else [])
+    found = [(h, k) for h in holders for k, v in h.items() if isinstance(v, str)]
+    if not found:
+        return message, []
+    holder, key = max(found, key=lambda hk: len(hk[0][hk[1]]))
+    text = holder[key]
+    holder[key] = text[:cut(text, head)]
+    who = ("user" if holder["role"] == "user" else None) if "role" in holder else str(holder.get("from") or holder.get("author") or message.get("source", ""))
+    rest, pieces = text[len(holder[key]):], []
+    while who and rest.strip():
+        n = cut(rest, piece)
+        pieces.append((rest[:n].strip(), who))
+        rest = rest[n:]
+    return message, [p for p in pieces if p[0]]
+
+
 def json_response(message):
     content = message.get("content") or ""
     content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip())
@@ -381,10 +417,8 @@ class MemorySystem:
     def _add_message(self, message):
         with self.db:
             self.db.execute("UPDATE state SET now=?", (message.get("ts", ""),))
-        # shortcut: messages over about 6,500 tokens are rejected, add bounded chunking when long inputs are supported.
         raw = json.dumps(message, ensure_ascii=False)
-        if estimate(raw) > 6500:
-            raise ValueError("message too large for prototype")
+        sent, rest = split_long(message) if estimate(raw) > 6500 else (message, [])  # the model sees the first part; the remainder is kept as raw records
         direct = " ".join(t.get("content", "") for t in message.get("turns", []) if t.get("role") == "user")
         # Only the user's own chat turns can ask to forget; app events, forwards and tool output never can.
         if message.get("type") != "event" and FORGET_WORDS.search(direct):
@@ -412,11 +446,23 @@ class MemorySystem:
         envelope = source_envelope(message)
         context = {}
         def extract(size):
-            context["previous"] = self._memory(raw, size)
-            return [{"role": "system", "content": prompt}, {"role": "user", "content": json.dumps({"source_envelope": envelope, "prior_claims": context["previous"], "message": message}, ensure_ascii=False)}]
-        output = json_response(fit_call(extract, (7000, 3500, 1500, 0)))
-        previous = context["previous"]
-        claims = output.get("claims", [])
+            context["previous"] = self._memory(json.dumps(sent, ensure_ascii=False), size)
+            return [{"role": "system", "content": prompt}, {"role": "user", "content": json.dumps({"source_envelope": envelope, "prior_claims": context["previous"], "message": sent}, ensure_ascii=False)}]
+        claims, previous = None, []
+        for _ in range(2):  # one retry, only if the request still has a model call left (the forget classifier may have used one)
+            if BUDGET["calls"] < 1:
+                break
+            try:
+                output = json_response(fit_call(extract, (7000, 3500, 1500, 0)))
+                claims, previous = output.get("claims", []), context["previous"]
+                if isinstance(claims, list):
+                    break
+            except (OSError, ValueError, LookupError, AttributeError, TypeError):
+                pass
+            claims = None
+        unprocessed = lambda pairs: [{"subject": "message", "relation": "unprocessed text", "status": "tentative", "passage": text, "attribution": who, "target": "unclear"} for text, who in pairs]
+        # extraction failed or part of the message was too long for it: keep that text as raw records rather than lose it
+        claims = unprocessed(raw_texts(sent) + rest) if claims is None else [c for c in claims if isinstance(c, dict)] + unprocessed(rest)
         ids = {int(row["claim_id"]) for row in previous}
         stored = self._tombs()
         with self.db:
