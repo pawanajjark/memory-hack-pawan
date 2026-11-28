@@ -798,6 +798,8 @@ class MemorySystem:
                     print("quoted instruction stored inert:", passage[:120], file=sys.stderr)
                 date_raw, valid_from, valid_to, date_source = claim_dates(claim, message.get("ts"))
                 status = ratchet(claim.get("status"), passage) if from_user else claim.get("status")
+                if status == "hypothetical" and from_user and str(claim.get("subject", "")).strip().casefold() not in USER_SUBJECTS and not claim.get("status") == "hypothetical":
+                    status = "tentative"  # hedging words about someone else's suggestion ("Rohan said maybe coffee") make it tentative, not an idea of the user's to hide
                 if from_user and status != claim.get("status") and claim.get("status") not in (None, "", "firm"):
                     print("status lowered by the user's wording:", claim.get("status"), "->", status, passage[:80], file=sys.stderr)
                 span = next((t for t, o in spans if o == "user_authored" and passage in t), "")
@@ -839,7 +841,7 @@ class MemorySystem:
         if finished and scored and scored[0][0] >= .5 and (len(scored) < 2 or scored[1][0] < scored[0][0]):
             self.db.execute("UPDATE claims SET state='done' WHERE id=?", (scored[0][1],))
             self.db.execute("UPDATE claims SET revised_id=? WHERE id=? AND revised_id IS NULL", (scored[0][1], new_id))
-        elif scored and scored[0][0] > 0:
+        elif scored and scored[0][0] >= .34:  # one shared word is not a match: a different booking must not put doubt on this item
             self.db.executemany("UPDATE claims SET maybe_done_by=? WHERE id=?", [(new_id, cid) for score, cid in scored if score == scored[0][0]])
         elif vague and open_items:  # "sorted it": the item is not named, so the latest open one is a guess and stays open
             self.db.execute("UPDATE claims SET maybe_done_by=? WHERE id=?", (new_id, max(open_items)))

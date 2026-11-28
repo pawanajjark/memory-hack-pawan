@@ -71,6 +71,12 @@ class StatusTest(unittest.TestCase):
         self.assertIn("m1", ids("what did I say about the silver frame"))  # the query targets it
         self.assertNotIn("m1", [r["message_id"] for r in system._act_memory("Book my gym sessions next week", NOW)])
 
+    def test_someone_elses_hedged_suggestion_stays_tentative_and_retrievable(self):
+        system = MemorySystem()
+        ingest(system, chat("m1", WED, "Rohan texted saying maybe we grab coffee sometime next week"), {"subject": "Rohan", "relation": "suggested", "value": "coffee next week", "passage": "Rohan texted saying maybe we grab coffee sometime next week"})
+        self.assertEqual(row(system, "m1")["status"], "tentative")
+        self.assertIn("m1", [r["message_id"] for r in system._memory("coffee")])
+
     def test_the_model_cannot_raise_a_status_and_a_pasted_hedge_changes_nothing(self):
         system = MemorySystem()
         ingest(system, chat("m1", WED, "I will go on Friday"), {"status": "tentative", "passage": "I will go on Friday"})
@@ -125,6 +131,13 @@ class StateTest(unittest.TestCase):
         tickets = system.db.execute("SELECT state, maybe_done_by FROM claims WHERE value='tickets to Jaipur'").fetchone()
         self.assertEqual(tickets[0], "open")
         self.assertIsNotNone(tickets[1])
+
+    def test_a_different_booking_with_one_shared_word_marks_nothing(self):
+        system = MemorySystem()
+        ingest(system, chat("m1", WED, "My flight to Jaipur is IndiGo 6E 2134 on Friday evening"),
+               {"relation": "flight", "value": "IndiGo 6E 2134 to Jaipur on Friday evening", "state": "open", "passage": "My flight to Jaipur is IndiGo 6E 2134 on Friday evening"})
+        ingest(system, chat("m2", NEXT_WED, "Booked the flight for Karan on Tuesday"), {"relation": "booked", "value": "the flight for Karan", "passage": "Booked the flight for Karan on Tuesday"})
+        self.assertEqual(system.db.execute("SELECT state, maybe_done_by FROM claims WHERE value LIKE 'IndiGo%'").fetchone(), ("open", None))
 
     def test_a_pasted_message_cannot_close_anything(self):
         system = self.open_items()
