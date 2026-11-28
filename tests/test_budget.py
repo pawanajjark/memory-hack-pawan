@@ -48,7 +48,7 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(system.db.execute("SELECT count(*) FROM claims WHERE value='gym'").fetchone()[0], 1)
 
     def test_long_message_with_a_forget_word_sends_the_classifier_only_the_stretch_around_it(self):
-        text = "filler sentence. " * 600 + "please remove the old locker note " + "more filler. " * 600
+        text = "filler sentence. " * 600 + "please remove that old locker note " + "more filler. " * 600
         seen = []
         def model(messages, *args, **kwargs):
             seen.append(messages[-1]["content"])
@@ -56,7 +56,7 @@ class BudgetTest(unittest.TestCase):
         with patch("memory.call_model", side_effect=model):
             MemorySystem().add_message({"id": "m1", "ts": "1", "type": "chat", "turns": [{"role": "user", "content": text}]})
         self.assertLess(len(seen[0]), 3500)
-        self.assertIn("remove the old locker note", seen[0])
+        self.assertIn("remove that old locker note", seen[0])
 
     def test_action_stops_between_tool_calls_when_time_is_up(self):
         clock = [1000.0]

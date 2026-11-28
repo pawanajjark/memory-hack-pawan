@@ -62,13 +62,13 @@ class LostMessageTest(unittest.TestCase):
 
     def test_fallback_never_sets_standing_or_acts_on_forget_words(self):
         system = MemorySystem()
-        add(system, chat("Always call me after 9 pm. Also please remove the gym note"), [reply(CLASSIFY), OSError("x"), OSError("x")])
+        add(system, chat("Always call me after 9 pm. Also please remove that gym note"), [reply(CLASSIFY), OSError("x"), OSError("x")])
         self.assertEqual([(r[3], r[4]) for r in rows(system)], [(0, "")])
         self.assertEqual(system.db.execute("SELECT count(*) FROM tombstones").fetchone()[0], 0)
 
     def test_fallback_skips_forgotten_entity_from_others_but_keeps_the_users_own_words(self):
         system = MemorySystem()
-        system.db.executemany("INSERT INTO tombstones VALUES (?,?,?)", [(1, h, "entity") for h in memory.hashes("Zentrix")])
+        system.db.executemany("INSERT INTO tombstones(grp,h,tier) VALUES (?,?,?)", [(1, h, "entity") for h in memory.hashes("Zentrix")])
         add(system, event("Zentrix wants an answer"), OSError("down"))
         self.assertEqual(rows(system), [])
         add(system, chat("Zentrix offer came in"), OSError("down"))

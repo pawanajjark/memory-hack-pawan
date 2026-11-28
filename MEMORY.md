@@ -24,7 +24,9 @@ The answer call must cite message ids that were retrieved and must have a suppor
 
 ## Updates and deletes
 
-A model-proposed revision link is kept only if subject and relation match. A forget request is recognised only in the user's own words and confirmed by a small classifier. Deleting removes the target claims, their revision chain, exact duplicates and everything derived from them unless supported by a different message. It leaves salted-hash tombstones (no plaintext), checked on questions, tool results, outgoing writes and replies; the user restating the fact lifts them.
+A model-proposed revision link is kept only if subject and relation match. A forget request is recognised only in the user's own words and confirmed by a small classifier. Deleting removes the target claims, their revision chain, exact duplicates and everything derived from them unless supported by a different message.
+
+It leaves one **signature** of salted hashes, no plaintext: entity terms (weight 3, taken from the deleted text), topic terms (2), up to 6 paraphrase terms the classifier proposes (2; generic words rejected) and the stemmed content words of the deleted claims that are about the thing (1). A text is a hit when the summed weight of the signature terms it contains reaches a threshold, and a hit always needs at least one name, topic or paraphrase term, so content words alone never trigger it. Thresholds follow the cost of a mistake: 4 for what the system says or writes (answers, evidence, questions, outgoing writes), 5 for tool results (the matching sentence is removed), 6 for inbound events, or 4 when the event sits in the same thread as a deleted source, since a wrong drop there silently loses a fact. An exact entity term is still a hit on its own. Hit logs carry the weight and surface, never words. Relearning needs the user's own statement, not a question, that names the entity or matches strongly; it lifts only that signature, and the deleted claims never come back.
 
 ## Actions
 
@@ -38,4 +40,4 @@ Runtime: `deepseek/deepseek-v4.1-flash` only. Coding: Claude Code with Claude So
 
 ## With another day
 
-Embeddings next to BM25 for paraphrases; negation-aware approval checks; semantic rather than lexical forgetting; narrower `instruction_like` so ordinary work requests are not hidden. Known weak spots: forgetting is lexical, run-to-run scores swing about 9 points, and the offline judge is approximate.
+Embeddings next to BM25, for recall paraphrases and for forgetting paraphrases that share no word with the signature; negation-aware approval checks; narrower `instruction_like` so ordinary work requests are not hidden. Known weak spots: forgetting catches paraphrases only through shared signature words, run-to-run scores swing about 9 points, and the offline judge is approximate.

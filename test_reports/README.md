@@ -21,3 +21,4 @@ Reports describe checks observed in this session on 28 November 2026. Scores fro
 - [Origin tagging and quoted claims (82.8)](origin-tagging.md)
 - [Ingest design (87.3)](ingest-design.md)
 - [Commitment gate for calendar writes (85.2)](flight-gate.md)
+- [Forgetting signature and prefilter fix (84.1 average)](forget-signature.md)

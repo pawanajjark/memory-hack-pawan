@@ -48,7 +48,15 @@ class ForgetTest(unittest.TestCase):
         self.assertEqual(system.db.execute("SELECT subject FROM claims").fetchall(), [("user",)])
         self.assertNotIn("zentrix", str(system.db.execute("SELECT passage FROM sources").fetchall()).lower())
         self.assertNotIn("zentrix", str(system.db.execute("SELECT * FROM tombstones").fetchall()).lower())
-        self.assertEqual(system.db.execute("SELECT count(*) FROM tombstones").fetchone()[0], 3)  # zentrix, job, offer
+        self.assertEqual(system.db.execute("SELECT count(*) FROM tombstones WHERE tier IN ('entity','topic')").fetchone()[0], 3)  # zentrix, job, offer
+
+    def test_dropping_a_show_or_removing_a_block_is_not_a_forget_request(self):
+        system = MemorySystem()
+        with patch("memory.call_model", return_value=reply({"claims": [claim("user", "show", "Dust Protocol dropped", "Also I'm dropping Dust Protocol. Gave it 3 episodes.")]})) as model:
+            system.add_message(chat("m1", "1", "Watched Northline episodes 4 and 5. Also I'm dropping Dust Protocol. Gave it 3 episodes."))
+            system.add_message(chat("m2", "2", "Please remove the gym block from Friday"))
+        self.assertEqual(model.call_count, 2)  # extraction only: the classifier never ran
+        self.assertEqual(system.db.execute("SELECT count(*) FROM tombstones").fetchone()[0], 0)
 
     def test_question_about_forgotten_thing_is_answered_without_model(self):
         system = forgotten_offer()
