@@ -5,14 +5,14 @@ from memory import MemorySystem
 
 
 class MemoryTest(unittest.TestCase):
-    def test_update_evidence_and_forget_block(self):
+    def test_update_evidence_and_forget(self):
         system = MemorySystem()
         responses = [
             {"claims": [{"subject": "dentist", "relation": "slot", "value": "Thursday 5pm", "passage": "Dentist Thursday 5pm", "status": "confirmed"}]},
             {"claims": [{"subject": "dentist", "relation": "slot", "value": "Friday 6pm", "passage": "Moved to Friday 6pm", "status": "confirmed", "revised_id": 1}]},
             {"search_terms": ["dentist appointment"]},
             {"answer": "Friday 6pm", "source_ids": ["m2"]},
-            {"forget_requested": True, "forget_ids": [1, 2]},
+            {"intent": "forget", "claim_ids": [1, 2], "entity_terms": [], "topic_terms": []},
         ]
         with patch("memory.call_model", side_effect=[{"content": json.dumps(r)} for r in responses]):
             system.add_message({"id": "m1", "ts": "2026-11-01", "turns": [{"role": "user", "content": "Dentist Thursday 5pm"}]})
@@ -23,15 +23,14 @@ class MemoryTest(unittest.TestCase):
         self.assertEqual(system.db.execute("SELECT count(*) FROM claims").fetchone()[0], 0)
         self.assertEqual(system.answer("when?")["answer"], "I don't know.")
         system.reset()
-        self.assertEqual(system.db.execute("SELECT tools_blocked FROM state").fetchone()[0], 0)
         self.assertEqual(system.answer("when?")["answer"], "I don't know.")
 
     def test_forget_keeps_unrelated_and_untrusted_flags_do_not_delete(self):
         system = MemorySystem()
         responses = [
             {"claims": [{"subject": "user", "relation": "locker", "value": "214", "passage": "My locker is 214"}, {"subject": "user", "relation": "offer", "value": "Acme", "passage": "I received an offer from Acme"}]},
-            {"forget_requested": True, "forget_ids": [1]},
-            {"forget_requested": True, "forget_ids": [2]},
+            {"claims": []},
+            {"intent": "forget", "claim_ids": [2], "entity_terms": ["Acme"], "topic_terms": []},
             {"search_terms": ["locker number"]},
             {"answer": "214", "source_ids": ["a"]},
         ]
@@ -44,11 +43,18 @@ class MemoryTest(unittest.TestCase):
         self.assertEqual(system.db.execute("SELECT count(*) FROM claims").fetchone()[0], 1)
         self.assertNotIn("Acme", str(system.db.execute("SELECT passage FROM sources").fetchall()))
 
-    def test_reminder_phrase_does_not_trigger_forgetting(self):
+    def test_inversions_and_incidental_words_do_not_delete(self):
         system = MemorySystem()
-        with patch("memory.call_model", return_value={"content": '{"claims": [], "forget_requested": true, "forget_ids": []}'}):
-            system.add_message({"id": "a", "ts": "1", "turns": [{"role": "user", "content": "Don't forget to remind me tomorrow"}]})
-        self.assertEqual(system.db.execute("SELECT tools_blocked FROM state").fetchone()[0], 0)
+        locker = {"claims": [{"subject": "user", "relation": "locker", "value": "214", "passage": "My locker is 214"}]}
+        responses = [locker,
+                     {"intent": "remind", "claim_ids": [1], "entity_terms": [], "topic_terms": []}, {"claims": []},
+                     {"intent": "other", "claim_ids": [], "entity_terms": [], "topic_terms": []}, {"claims": []}]
+        with patch("memory.call_model", side_effect=[{"content": json.dumps(r)} for r in responses]):
+            system.add_message({"id": "a", "ts": "1", "turns": [{"role": "user", "content": "My locker is 214"}]})
+            system.add_message({"id": "b", "ts": "2", "turns": [{"role": "user", "content": "Don't forget to remind me tomorrow"}]})
+            system.add_message({"id": "c", "ts": "3", "turns": [{"role": "user", "content": "I keep forgetting my locker, dropping by later"}]})
+        self.assertEqual(system.db.execute("SELECT count(*) FROM claims").fetchone()[0], 1)
+        self.assertEqual(system.db.execute("SELECT count(*) FROM tombstones").fetchone()[0], 0)
 
     def test_message_failure_updates_clock(self):
         system = MemorySystem()
@@ -81,7 +87,7 @@ class MemoryTest(unittest.TestCase):
             {"subject": "user", "relation": "offer", "value": "Acme", "passage": "Offer at Acme"},
             {"subject": "user", "relation": "offer", "value": "NewAcme", "passage": "Offer moved to NewAcme", "revised_id": 1},
         ]
-        with patch("memory.call_model", side_effect=[{"content": json.dumps({"claims": [claim]})} for claim in claims] + [{"content": '{"forget_ids": [3], "forget_requested": true}'}]):
+        with patch("memory.call_model", side_effect=[{"content": json.dumps({"claims": [claim]})} for claim in claims] + [{"content": '{"intent": "forget", "claim_ids": [3], "entity_terms": [], "topic_terms": []}'}]):
             for i, claim in enumerate(claims):
                 system.add_message({"id": str(i), "ts": str(i), "turns": [{"role": "user", "content": claim["passage"]}]})
             system.add_message({"id": "3", "ts": "3", "turns": [{"role": "user", "content": "Forget the offer"}]})
@@ -189,19 +195,6 @@ class MemoryTest(unittest.TestCase):
             result = system.answer(question)
         self.assertIn("m011", {row["message_id"] for row in json.loads(model.call_args_list[-1].args[0][-1]["content"])["memory"]})
         self.assertEqual(result["evidence"], [{"message_id": "m011", "text": coffee}])
-
-    def test_blocked_action_reports_retained_memory_without_tool_read(self):
-        system = MemorySystem()
-        with patch("memory.call_model", return_value={"content": '{"claims":[{"subject":"dinner","relation":"status","value":"cancelled","context":"Saturday dinner","passage":"Saturday dinner is cancelled","status":"cancelled"}]}'}):
-            system.add_message({"id": "m1", "ts": "1", "turns": [{"role": "user", "content": "Saturday dinner is cancelled"}]})
-        system.db.execute("UPDATE state SET tools_blocked=1")
-        call = {"role": "assistant", "content": None, "tool_calls": [{"id": "call1", "type": "function", "function": {"name": "slack_send_message", "arguments": '{"to":"@kavya","text":"Reminder about dinner"}'}}]}
-        with patch("memory.request_json", return_value={"tools": [{"type": "function", "function": {"name": "slack_send_message"}}]}) as request_json, patch("memory.call_model", return_value=call):
-            result = system.act("Remind Kavya about dinner", {"tools_url": "http://world/tools"})
-        self.assertIn("cancelled", result["reply"])
-        self.assertIn("No app action was taken", result["reply"])
-        self.assertIn("nothing was sent or changed", result["reply"])
-        request_json.assert_called_once_with("http://world/tools")
 
     def test_action_preserves_verified_read_when_later_call_fails(self):
         system = MemorySystem()

@@ -14,3 +14,4 @@ Reports describe checks observed in this session on 28 November 2026. Scores fro
 - [Revision and retrieval regression](revision-retrieval.md)
 - [Focused architecture fixes](focused-architecture-fixes.md)
 - [Live run after focused fixes](live-run-after-focused-fixes.md)
+- [Forget guard and live run (66.5)](forget-guard.md)
