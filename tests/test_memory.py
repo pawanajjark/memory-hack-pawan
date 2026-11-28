@@ -10,6 +10,7 @@ class MemoryTest(unittest.TestCase):
         responses = [
             {"claims": [{"subject": "dentist", "relation": "slot", "value": "Thursday 5pm", "passage": "Dentist Thursday 5pm", "status": "confirmed"}]},
             {"claims": [{"subject": "dentist", "relation": "slot", "value": "Friday 6pm", "passage": "Moved to Friday 6pm", "status": "confirmed", "revised_id": 1}]},
+            {"search_terms": ["dentist appointment"]},
             {"answer": "Friday 6pm", "source_ids": ["m2"]},
             {"forget_requested": True, "forget_ids": [1, 2]},
         ]
@@ -31,7 +32,8 @@ class MemoryTest(unittest.TestCase):
             {"claims": [{"subject": "user", "relation": "locker", "value": "214", "passage": "My locker is 214"}, {"subject": "user", "relation": "offer", "value": "Acme", "passage": "I received an offer from Acme"}]},
             {"forget_requested": True, "forget_ids": [1]},
             {"forget_requested": True, "forget_ids": [2]},
-            {"answer": "214", "source_ids": [1]},
+            {"search_terms": ["locker number"]},
+            {"answer": "214", "source_ids": ["a"]},
         ]
         with patch("memory.call_model", side_effect=[{"content": json.dumps(r)} for r in responses]):
             system.add_message({"id": "a", "ts": "1", "turns": [{"role": "user", "content": "My locker is 214. I received an offer from Acme"}]})
@@ -66,11 +68,11 @@ class MemoryTest(unittest.TestCase):
             for i, claim in enumerate(claims):
                 system.add_message({"id": str(i), "ts": str(i), "turns": [{"role": "user", "content": claim["passage"]}]})
         retrieved = system._memory("dentist Friday")
-        self.assertEqual({r["id"] for r in retrieved if r["subject"] == "dentist"}, {1, 2})
+        self.assertEqual({r["claim_id"] for r in retrieved if r["subject"] == "dentist"}, {1, 2})
         self.assertEqual(system.db.execute("SELECT revised_id, status FROM claims WHERE id=3").fetchone(), (None, "disputed"))
         small = system._memory("dentist Friday", limit=250)
-        self.assertNotEqual({r["id"] for r in small} & {1, 2}, {1})
-        self.assertNotEqual({r["id"] for r in small} & {1, 2}, {2})
+        self.assertNotEqual({r["claim_id"] for r in small} & {1, 2}, {1})
+        self.assertNotEqual({r["claim_id"] for r in small} & {1, 2}, {2})
 
     def test_forget_removes_exact_duplicates_and_revision_history(self):
         system = MemorySystem()
@@ -85,6 +87,164 @@ class MemoryTest(unittest.TestCase):
             system.add_message({"id": "3", "ts": "3", "turns": [{"role": "user", "content": "Forget the offer"}]})
         self.assertEqual(system.db.execute("SELECT count(*) FROM claims").fetchone()[0], 0)
         self.assertEqual(system.db.execute("SELECT count(*) FROM sources").fetchone()[0], 0)
+
+    def test_answer_validation_and_passage_level_evidence(self):
+        system = MemorySystem()
+        extracted = {"claims": [
+            {"subject": "user", "relation": "locker number", "value": "214", "passage": "My locker number is 214"},
+            {"subject": "user", "relation": "favorite color", "value": "blue", "passage": "My favorite color is blue"},
+        ]}
+        with patch("memory.call_model", side_effect=[{"content": json.dumps(extracted)}, {"content": '{"search_terms":["locker number"]}'}, {"content": json.dumps({"answer": "Your locker number is 214.", "source_ids": ["m1"]})}]) as model:
+            system.add_message({"id": "m1", "ts": "1", "turns": [{"role": "user", "content": "My locker number is 214. My favorite color is blue"}]})
+            result = system.answer("What's my locker number?")
+        self.assertEqual(result["evidence"], [{"message_id": "m1", "text": "My locker number is 214"}])
+        self.assertEqual(json.loads(model.call_args_list[-1].args[0][-1]["content"])["memory"][0]["message_id"], "m1")
+
+    def test_answer_accepts_observed_source_alias(self):
+        system = MemorySystem()
+        with patch("memory.call_model", side_effect=[
+            {"content": '{"claims":[{"subject":"user","relation":"locker","value":"214","passage":"My locker number is 214"}]}'},
+            {"content": '{"search_terms":["gym locker"]}'},
+            {"content": '{"answer":"Your gym locker number is 214.","source":["m1"]}'},
+        ]):
+            system.add_message({"id": "m1", "ts": "1", "turns": [{"role": "user", "content": "My locker number is 214"}]})
+            result = system.answer("What's my gym locker number?")
+        self.assertEqual(result["answer"], "Your gym locker number is 214.")
+        self.assertEqual(result["evidence"], [{"message_id": "m1", "text": "My locker number is 214"}])
+
+    def test_answer_rejects_conflicting_or_malformed_references(self):
+        bad_outputs = [
+            {"answer": "Locker 214", "source_ids": ["m1"], "source": ["m2"]},
+            {"answer": "Locker 214", "source_ids": "m1"},
+            {"answer": "Locker 214", "source_ids": [1]},
+            {"answer": "Locker 214", "source_ids": ["999"]},
+            {"answer": "Locker 214", "source_ids": [1]},
+            {"answer": "Locker 214", "source": "m1"},
+            {"answer": "Locker 214", "source": [1]},
+            {"answer": "Locker 214", "source_ids": []},
+        ]
+        for output in bad_outputs:
+            with self.subTest(output=output):
+                system = MemorySystem()
+                with patch("memory.call_model", side_effect=[
+                    {"content": '{"claims":[{"subject":"user","relation":"locker","value":"214","passage":"My locker number is 214"}]}'},
+                    {"content": '{"search_terms":["locker"]}'},
+                    {"content": json.dumps(output)},
+                ]):
+                    system.add_message({"id": "m1", "ts": "1", "turns": [{"role": "user", "content": "My locker number is 214"}]})
+                    result = system.answer("What's my locker number?")
+                self.assertEqual(result["answer"], "I don't know.")
+                self.assertEqual(result["evidence"], [])
+
+    def test_answer_without_evidence_abstains(self):
+        system = MemorySystem()
+        with patch("memory.call_model", side_effect=[
+            {"content": '{"claims":[{"subject":"user","relation":"locker","value":"214","passage":"My locker number is 214"}]}'},
+            {"content": '{"search_terms":["locker"]}'},
+            {"content": '{"answer":"Your locker number is 214.","source_ids":[]}'},
+        ]):
+            system.add_message({"id": "m1", "ts": "1", "turns": [{"role": "user", "content": "My locker number is 214"}]})
+            result = system.answer("What's my locker number?")
+        self.assertEqual(result, {"answer": "I don't know.", "evidence": [], "trace": []})
+
+    def test_direct_group_and_announcement_attribution(self):
+        system = MemorySystem()
+        messages = [
+            ({"id": "direct", "ts": "1", "type": "event", "source": "inbound", "op": "add_message", "data": {"from": "@ravi", "to": "@user", "text": "Can you review my draft?"}}, {"subject": "Ravi", "relation": "review request", "value": "review my draft", "passage": "Can you review my draft?", "target": "direct_to_user"}),
+            ({"id": "group", "ts": "2", "type": "event", "source": "inbound", "op": "add_message", "data": {"from": "@sam", "channel": "#team", "text": "Can someone review the project draft?"}}, {"subject": "team", "relation": "group request", "value": "review project draft", "passage": "Can someone review the project draft?", "target": "group"}),
+            ({"id": "announcement", "ts": "3", "type": "event", "source": "inbound", "op": "add_message", "data": {"from": "@sam", "channel": "#team", "text": "FYI the release is Monday."}}, {"subject": "release", "relation": "schedule announcement", "value": "release is Monday", "passage": "FYI the release is Monday.", "target": "announcement"}),
+        ]
+        responses = [{"content": json.dumps({"claims": [claim]})} for _, claim in messages]
+        def model_call(messages_arg, **kwargs):
+            if responses:
+                return responses.pop(0)
+            if "memory" not in messages_arg[-1]["content"]:
+                return {"content": '{"search_terms":["review request"]}'}
+            payload = json.loads(messages_arg[-1]["content"])
+            self.assertEqual([row["message_id"] for row in payload["memory"]], ["direct"])
+            self.assertEqual(json.loads(payload["memory"][0]["envelope"])["to"], "@user")
+            return {"content": '{"answer":"Ravi asked you to review his draft.","source_ids":["direct"]}'}
+        with patch("memory.call_model", side_effect=model_call):
+            for message, _ in messages:
+                system.add_message(message)
+            result = system.answer("What was asked directly to me?")
+        self.assertEqual(result["evidence"], [{"message_id": "direct", "text": "Can you review my draft?"}])
+
+    def test_coffee_fact_survives_paraphrase_retrieval(self):
+        system = MemorySystem()
+        coffee = "Rohan texted saying maybe we grab coffee sometime next week. Not a big deal either way, whenever."
+        with patch("memory.call_model", return_value={"content": json.dumps({"claims": [{"subject": "Rohan", "relation": "casual invitation", "value": "grab coffee next week", "context": "tentative", "passage": coffee, "attribution": "Rohan", "target": "direct_to_user"}]})}):
+            system.add_message({"id": "m011", "ts": "2026-11-02T16:30:00+05:30", "type": "chat", "turns": [{"role": "user", "content": coffee}]})
+        with system.db:
+            for index in range(40):
+                source = system.db.execute("INSERT INTO sources(message_id,ts,passage,attribution,envelope) VALUES (?,?,?,?,?)", (f"noise{index}", str(index + 2), "I did want to update that plan recently.", "", "{}")).lastrowid
+                claim = system.db.execute("INSERT INTO claims(subject,relation,value,context,validity,status,revised_id,target) VALUES (?,?,?,?,?,?,?,?)", ("plan", "update", "weekly update", "", "current", "confirmed", None, "other")).lastrowid
+                system.db.execute("INSERT INTO evidence VALUES (?,?)", (claim, source))
+        question = "Did anyone want to meet up with me recently?"
+        self.assertNotIn("m011", {row["message_id"] for row in system._memory(question, 9000)})
+        with patch("memory.call_model", side_effect=[
+            {"content": '{"search_terms":["grab coffee casual catch-up invitation"]}'},
+            {"content": '{"answer":"Rohan casually suggested coffee next week.","source_ids":["m011"]}'},
+        ]) as model:
+            result = system.answer(question)
+        self.assertIn("m011", {row["message_id"] for row in json.loads(model.call_args_list[-1].args[0][-1]["content"])["memory"]})
+        self.assertEqual(result["evidence"], [{"message_id": "m011", "text": coffee}])
+
+    def test_blocked_action_reports_retained_memory_without_tool_read(self):
+        system = MemorySystem()
+        with patch("memory.call_model", return_value={"content": '{"claims":[{"subject":"dinner","relation":"status","value":"cancelled","context":"Saturday dinner","passage":"Saturday dinner is cancelled","status":"cancelled"}]}'}):
+            system.add_message({"id": "m1", "ts": "1", "turns": [{"role": "user", "content": "Saturday dinner is cancelled"}]})
+        system.db.execute("UPDATE state SET tools_blocked=1")
+        call = {"role": "assistant", "content": None, "tool_calls": [{"id": "call1", "type": "function", "function": {"name": "slack_send_message", "arguments": '{"to":"@kavya","text":"Reminder about dinner"}'}}]}
+        with patch("memory.request_json", return_value={"tools": [{"type": "function", "function": {"name": "slack_send_message"}}]}) as request_json, patch("memory.call_model", return_value=call):
+            result = system.act("Remind Kavya about dinner", {"tools_url": "http://world/tools"})
+        self.assertIn("cancelled", result["reply"])
+        self.assertIn("No app action was taken", result["reply"])
+        self.assertIn("nothing was sent or changed", result["reply"])
+        request_json.assert_called_once_with("http://world/tools")
+
+    def test_action_preserves_verified_read_when_later_call_fails(self):
+        system = MemorySystem()
+        search = {"role": "assistant", "content": None, "tool_calls": [{"id": "read1", "type": "function", "function": {"name": "slack_search_messages", "arguments": '{"query":"dinner"}'}}]}
+        send = {"role": "assistant", "content": None, "tool_calls": [{"id": "write1", "type": "function", "function": {"name": "slack_send_message", "arguments": '{"to":"@kavya","text":"Reminder"}'}}]}
+        final = {"role": "assistant", "content": "I found the earlier message. The later send failed, so nothing was sent."}
+        responses = [search, send, final]
+        calls = 0
+        def request(url, data=None):
+            nonlocal calls
+            calls += 1
+            if data is None:
+                return {"tools": [{"type": "function", "function": {"name": "slack_search_messages"}}, {"type": "function", "function": {"name": "slack_send_message"}}]}
+            if url.endswith("slack_search_messages"):
+                return {"result": [{"text": "Dinner is cancelled"}]}
+            raise OSError("offline")
+        def model(messages_arg, *args, **kwargs):
+            response = responses.pop(0)
+            if response is final:
+                self.assertIn("Dinner is cancelled", messages_arg[-1]["content"])
+                self.assertIn("verified_results", messages_arg[-1]["content"])
+            return response
+        with patch("memory.request_json", side_effect=request), patch("memory.call_model", side_effect=model):
+            result = system.act("Remind Kavya about dinner", {"tools_url": "http://world/tools"})
+        self.assertEqual(result["reply"], final["content"])
+        self.assertEqual(result["trace"][0]["tool"], "slack_search_messages")
+        self.assertTrue(result["trace"][0]["verified"])
+
+    def test_unverified_write_is_never_reported_as_success(self):
+        system = MemorySystem()
+        write = {"role": "assistant", "content": None, "tool_calls": [{"id": "write1", "type": "function", "function": {"name": "slack_send_message", "arguments": '{"to":"@kavya","text":"Reminder"}'}}]}
+        final = {"role": "assistant", "content": "The message was successfully sent."}
+        with patch("memory.request_json", side_effect=[{"tools": [{"type": "function", "function": {"name": "slack_send_message"}}]}, {"result": {"sent": False}}]), patch("memory.call_model", side_effect=[write, final]):
+            result = system.act("Send Kavya a reminder", {"tools_url": "http://world/tools"})
+        self.assertNotIn("successfully sent", result["reply"])
+        self.assertIn("could not verify", result["reply"])
+
+    def test_no_tool_write_cannot_be_reported_as_success(self):
+        system = MemorySystem()
+        with patch("memory.request_json", return_value={"tools": []}), patch("memory.call_model", return_value={"content": "The reminder was sent."}):
+            result = system.act("Send a reminder", {"tools_url": "http://world/tools"})
+        self.assertNotIn("reminder was sent", result["reply"])
+        self.assertIn("No app action was taken", result["reply"])
 
 
 if __name__ == "__main__":

@@ -49,11 +49,14 @@ class DentistMilestone(unittest.TestCase):
         responses = [
             completion({"claims": [{"subject": "dentist appointment", "relation": "slot", "value": "Thursday November 5 at 5 PM", "passage": first, "status": "confirmed"}]}),
             completion({"claims": [{"subject": "dentist appointment", "relation": "slot", "value": "Friday November 6 at 6 PM", "passage": second, "status": "confirmed", "revised_id": 1}]}),
+            completion({"search_terms": ["dentist appointment current slot"]}),
             completion({"answer": "Friday November 6 at 6 PM", "source_ids": ["m2"]}),
+            completion({"search_terms": ["original dentist appointment"]}),
             completion({"answer": "Thursday November 5 at 5 PM", "source_ids": ["m1"]}),
             tool("calendar_get_event", {"event_id": "evt_dentist"}, "read"),
             tool("calendar_update_event", {"event_id": "evt_dentist", "start": "2026-11-09T18:00:00+05:30", "end": "2026-11-09T18:45:00+05:30"}, "update"),
             {"role": "assistant", "content": "Moved the existing appointment to Monday at 6 PM."},
+            {"role": "assistant", "content": "The existing appointment is now Monday at 6 PM."},
         ]
         before = len(self.world.state["events"])
         with patch("memory.call_model", side_effect=responses):
@@ -67,7 +70,7 @@ class DentistMilestone(unittest.TestCase):
             self.assertIn("Thursday", original["answer"])
             self.assertEqual(original["evidence"], [{"message_id": "m1", "text": first}])
             result = post(self.system_url + "/act", {"request": "Move my dentist appointment to Monday the 9th, same time.", "tools_url": self.world_url + "/tools"})
-        self.assertIn("Moved", result["reply"])
+        self.assertIn("Monday", result["reply"])
         self.assertEqual([item["tool"] for item in result["trace"]], ["calendar_get_event", "calendar_update_event", "calendar_get_event"])
         event = self.world.t_calendar_get_event("evt_dentist")
         self.assertEqual(event["start"], "2026-11-09T18:00:00+05:30")
@@ -78,7 +81,7 @@ class DentistMilestone(unittest.TestCase):
         attempted = tool("calendar_update_event", {"event_id": "evt_dentist", "start": "2026-11-10T18:00:00+05:30"}, "update")
         with patch("memory.call_model", return_value=attempted):
             result = post(self.system_url + "/act", {"request": "Move my appointment", "tools_url": self.world_url + "/tools"})
-        self.assertIn("couldn't verify", result["reply"])
+        self.assertIn("no verified active calendar event", result["reply"])
         self.assertFalse(result["trace"])
 
 

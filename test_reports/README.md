@@ -12,3 +12,5 @@ Reports describe checks observed in this session on 28 November 2026. Scores fro
 - [Development loop live run](development-loop.md)
 - [Targeted forgetting and action-loop runs](targeted-forgetting.md)
 - [Revision and retrieval regression](revision-retrieval.md)
+- [Focused architecture fixes](focused-architecture-fixes.md)
+- [Live run after focused fixes](live-run-after-focused-fixes.md)
