@@ -707,8 +707,8 @@ class MemorySystem:
         if direct_only:
             rows = [row for row in rows if row[13] == "direct_to_user"]
         scores = bm25([" ".join(str(r[i] or "") for i in (1, 2, 3, 4, 6, 10, 11, 12)) for r in rows], query)
-        # a quoted instruction surfaces only when the query is about it, never as default context about the user
-        rows = [r for s, r in sorted(zip(scores, rows), key=lambda pair: (pair[0], pair[1][0]), reverse=True) if s or WHAT_IF.search(query) and r[6] == "hypothetical" or not (r[18] or r[6] == "hypothetical")]
+        # a quoted instruction surfaces only when the query is about it, never as default context about the user; except a request an inbound event addressed to the user, still tagged as quoted
+        rows = [r for s, r in sorted(zip(scores, rows), key=lambda pair: (pair[0], pair[1][0]), reverse=True) if s or WHAT_IF.search(query) and r[6] == "hypothetical" or not (r[18] or r[6] == "hypothetical") or r[18] and r[13] == "direct_to_user" and r[16] == "event" and r[6] != "hypothetical"]
         groups = []
         seen = set()
         for row in rows:
