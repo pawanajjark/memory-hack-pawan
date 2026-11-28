@@ -36,7 +36,7 @@ A tool loop with schema subsets, read-before-create, calendar read-back verifica
 
 ## Assistants and models used
 
-Runtime: `deepseek/deepseek-v4.1-flash` only. Coding: Claude Code with Claude Sonnet 5.5 for the injection, ingest and measurement work in the sessions under `prompt_history/`. CONFIRM before submitting: earlier sessions used other assistants (the previous version of this file named Codex and a GPT model); list each from the exported sessions.
+Runtime: `deepseek/deepseek-v4.1-flash` only. Coding assistants: Claude Code with `claude-sonnet-5-5`, and Codex with `gpt-6.1-terra` and `gpt-6-luna`.
 
 ## With another day
 
