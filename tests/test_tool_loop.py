@@ -83,10 +83,18 @@ class GuardTest(unittest.TestCase):
 
     def test_cancelled_plan_is_not_acted_on_and_the_user_is_told(self):
         result, writes = run(self.cancelled_dinner(), "Can you remind Kavya and Rohan about Saturday's dinner, with the time?",
-                             [call("slack_send_message", {"to": "@kavya", "text": "Reminder: Saturday dinner at 7"})])
+                             [call("slack_send_message", {"to": "@kavya", "text": "Reminder: Saturday dinner at 7"}), call("slack_send_message", {"to": "@rohan", "text": "Saturday dinner reminder"}, "b")])
         self.assertEqual(writes, [])
         self.assertIn("cancelled", result["reply"])
         self.assertIn("Saturday dinner is cancelled", result["reply"])
+
+    def test_an_unrelated_message_that_mentions_the_cancelled_words_can_be_reworded(self):
+        system = self.cancelled_dinner()
+        responses = [call("slack_send_message", {"to": "@rohan", "text": "Update: Saturday dinner was off, and I fly to Jaipur Friday"}),
+                     call("slack_send_message", {"to": "@rohan", "text": "Update: I fly to Jaipur on Friday for Priya's engagement"}, "b"),
+                     {"role": "assistant", "content": "done"}, {"role": "assistant", "content": "Sent Rohan the update."}]
+        _, writes = run(system, "Send Rohan a quick update on what's new with me this week", responses)
+        self.assertEqual([w[1]["text"] for w in writes], ["Update: I fly to Jaipur on Friday for Priya's engagement"])
 
     def test_telling_people_it_is_cancelled_or_rescheduling_is_allowed(self):
         result, writes = run(self.cancelled_dinner(), "Tell Kavya the Saturday dinner is cancelled",
@@ -144,6 +152,20 @@ class CalendarGuardTest(unittest.TestCase):
             result = system_at().act("Move my dentist appointment to Monday", {"tools_url": "http://world/tools"})
         self.assertNotIn("no verified active calendar event", result["reply"])
         self.assertIn("calendar_update_event", [t["tool"] for t in result["trace"]])
+
+
+class LoopNudgeTest(unittest.TestCase):
+    def test_a_job_that_only_reads_is_told_to_decide_before_its_last_steps(self):
+        seen = []
+        def model(messages, *args, **kwargs):
+            seen.append(json.dumps(messages))
+            return call("slack_list_channels", {}, str(len(seen)))
+        def request_json(url, data=None):
+            return TOOLS if data is None else {"result": []}
+        with patch("memory.request_json", side_effect=request_json), patch("memory.call_model", side_effect=model), patch.object(MemorySystem, "_search_terms", return_value=[]):
+            system_at().act("Send Rohan a quick update", {"tools_url": "http://world/tools"})
+        self.assertNotIn("three planning steps left", seen[5])
+        self.assertIn("three planning steps left", seen[6])
 
 
 if __name__ == "__main__":
