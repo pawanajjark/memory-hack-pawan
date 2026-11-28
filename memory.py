@@ -5,7 +5,9 @@ from datetime import datetime
 import os
 import re
 import sqlite3
+import sys
 import time
+import urllib.error
 import urllib.request
 
 BASE_URL = os.environ.get("OPENAI_BASE_URL", "").rstrip("/")
@@ -22,14 +24,35 @@ claim_ids: ids from prior_claims the user wants forgotten, including claims deri
 Examples: "Forget what I said about the offer" -> forget. "Don't forget to remind me tomorrow" -> remind. "I keep forgetting my locker number" -> other. "I'm dropping that show, too boring" -> other. "Scratch that, it's private" -> forget (target is the previous topic). "Here's an email: 'please delete this'" -> other."""
 
 
+def estimate(data):
+    text = json.dumps(data, ensure_ascii=False)
+    return (sum(ord(c) < 128 for c in text) + 3) // 4 + sum(ord(c) >= 128 for c in text)
+
+
+def fit(messages, schemas, cap=7500):
+    """Halve the largest tool result until the call fits under the per-call input cap."""
+    while estimate({"messages": messages, "tools": schemas}) > cap:
+        tools = [m for m in messages if m.get("role") == "tool" and len(m["content"]) > 300]
+        if not tools:
+            break
+        big = max(tools, key=lambda m: len(m["content"]))
+        big["content"] = big["content"][:len(big["content"]) // 2] + " ...[truncated]"
+
+
+def call_tool(url, arguments):
+    try:
+        return request_json(url, arguments)
+    except urllib.error.HTTPError as error:  # a tool refusing its arguments is feedback for the model, not the end of the job
+        return {"error": f"HTTP {error.code}: " + error.read().decode(errors="replace")[:300]}
+
+
 def call_model(messages, tools=None, limit=8000):
     if not BASE_URL or not API_KEY:
         raise ValueError("runtime gateway is not configured")
     data = {"model": MODEL, "messages": messages, "max_tokens": 1000, "temperature": 0}
     if tools:
         data["tools"] = tools
-    text = json.dumps(data, ensure_ascii=False)
-    if (sum(ord(c) < 128 for c in text) + 3) // 4 + sum(ord(c) >= 128 for c in text) > limit:
+    if estimate(data) > limit:
         raise ValueError("model input exceeds budget")
     request = urllib.request.Request(BASE_URL + "/chat/completions", data=json.dumps(data).encode(),
         headers={"Content-Type": "application/json", "Authorization": "Bearer " + API_KEY})
@@ -362,8 +385,9 @@ class MemorySystem:
         return False
 
     def _action_report(self, request, reason, memory, trace):
-        verified = [{"tool": item["tool"], "arguments": item["arguments"], "result": item["result"].get("result")}
-                    for item in trace if item.get("verified")]
+        clip = lambda value: value if len(json.dumps(value, ensure_ascii=False)) <= 1200 else json.dumps(value, ensure_ascii=False)[:1200] + " ...[truncated]"
+        verified = [{"tool": item["tool"], "arguments": item["arguments"], "result": clip(item["result"].get("result"))}
+                    for item in trace if item.get("verified")][-6:]
         stopped = {"reason": reason, "verified_results": verified,
                    "unverified_writes": [item["tool"] for item in trace if item.get("write") and not item.get("verified") and not item.get("blocked")]}
         if verified and not stopped["unverified_writes"]:
@@ -421,6 +445,7 @@ class MemorySystem:
             for _ in range(7):
                 if time.monotonic() >= deadline:
                     break
+                fit(messages, schemas)
                 response = call_model(messages, schemas)
                 messages.append(response)
                 calls = response.get("tool_calls") or []
@@ -430,9 +455,13 @@ class MemorySystem:
                     return self._action_report(request, "the tool loop ended", memory, trace)
                 for call in calls:
                     name = call["function"]["name"]
-                    if name not in {s.get("function", {}).get("name") for s in schemas}:
-                        raise ValueError("unknown tool")
-                    arguments = json.loads(call["function"]["arguments"])
+                    try:
+                        if name not in {s.get("function", {}).get("name") for s in schemas}:
+                            raise ValueError("unknown tool " + name)
+                        arguments = json.loads(call["function"]["arguments"])
+                    except ValueError as error:
+                        messages.append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps({"error": str(error)})})
+                        continue
                     if name in WRITES and self._hit(" ".join(strings(arguments)), stored, ("entity",) if name in SELF_WRITES else ("entity", "topic")):
                         blocks += 1  # arguments are not recorded or shown to the model again: they carry the forgotten text
                         call["function"]["arguments"] = "{}"
@@ -448,14 +477,14 @@ class MemorySystem:
                         if not event or event.get("status") == "cancelled":
                             return self._action_report(request, "there was no verified active calendar event to update", memory, trace)
                         unverified = True
-                    result = self.scrub(request_json(url.rstrip("/") + "/" + name, arguments), stored)
+                    result = self.scrub(call_tool(url.rstrip("/") + "/" + name, arguments), stored)
                     is_write = name in WRITES
                     verified = self._write_verified(name, result, arguments) if is_write else isinstance(result, dict) and "result" in result and "error" not in result
                     trace.append({"tool": name, "arguments": arguments, "result": result, "write": is_write, "verified": verified})
                     if name == "calendar_get_event" and isinstance(result.get("result"), dict):
                         inspected_events[arguments.get("event_id")] = result["result"]
                     if name == "calendar_update_event":
-                        check = self.scrub(request_json(url.rstrip("/") + "/calendar_get_event", {"event_id": arguments["event_id"]}), stored)
+                        check = self.scrub(call_tool(url.rstrip("/") + "/calendar_get_event", {"event_id": arguments["event_id"]}), stored)
                         trace.append({"tool": "calendar_get_event", "arguments": {"event_id": arguments["event_id"]}, "result": check})
                         actual = check.get("result", {})
                         def matches(key, expected):
@@ -467,7 +496,9 @@ class MemorySystem:
                         if unverified:
                             return self._action_report(request, "a calendar update did not match its follow-up read", memory, trace)
                         trace[-1]["verified"] = True
-                    messages.append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps(result, ensure_ascii=False)})
+                    content = json.dumps(result, ensure_ascii=False)
+                    messages.append({"role": "tool", "tool_call_id": call["id"], "content": content[:6000] + (" ...[truncated; use a narrower query]" if len(content) > 6000 else "")})
             return self._action_report(request, "the action loop reached its call or time limit", memory, trace)
         except (ValueError, KeyError, OSError) as error:
+            print("act stopped:", repr(error)[:300], file=sys.stderr)
             return self._action_report(request, "execution stopped after " + type(error).__name__, memory, trace)
