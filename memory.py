@@ -64,17 +64,43 @@ def fit(messages, schemas, cap=7500):
         big["content"] = big["content"][:len(big["content"]) // 2] + " ...[truncated]"
 
 
+def mcp_rpc(base, method, params=None):
+    """One MCP JSON-RPC call over plain HTTP (Streamable HTTP, no SDK); a protocol error becomes an OSError."""
+    out = request_json(base, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}})
+    if not isinstance(out, dict) or "error" in out:
+        raise OSError("mcp error: " + str(out.get("error") if isinstance(out, dict) else out)[:200])
+    return out.get("result", {})
+
+
 def tool_list(url):
+    if url.startswith("mcp:"):  # "mcp:<mcp_url>" with an optional "#apps=a,b" subset
+        base, _, apps = url[4:].partition("#apps=")
+        tools = mcp_rpc(base, "tools/list", {"apps": apps} if apps else {}).get("tools", [])
+        return [{"type": "function", "function": {"name": t["name"], "description": t.get("description", ""), "parameters": t.get("inputSchema", {"type": "object", "properties": {}})}} for t in tools]
     data = request_json(url)
     return data.get("tools", []) if isinstance(data, dict) else data
 
 
 def schema_url(url, request):
     apps = [a for a, words in APP_WORDS.items() if re.search(r"\b(?:" + words + ")", request, re.I)]
+    if url.startswith("mcp:"):
+        return url + ("#apps=" + ",".join(["slack", "contacts"] + apps) if apps else "")
     return url + ("&" if "?" in url else "?") + "apps=" + ",".join(["slack", "contacts"] + apps) if apps else url
 
 
 def call_tool(url, arguments):
+    if url.startswith("mcp:"):  # "mcp:<mcp_url>/<tool>": the answer is reshaped to the HTTP form {"result": ...} or {"error": ...}
+        base, name = url[4:].rsplit("/", 1)
+        try:
+            out = mcp_rpc(base, "tools/call", {"name": name, "arguments": arguments})
+        except OSError as error:
+            return {"error": str(error)}
+        text = next((c.get("text", "") for c in out.get("content", []) if isinstance(c, dict) and c.get("type") == "text"), "")
+        try:
+            value = json.loads(text)
+        except ValueError:
+            value = text
+        return {"error": text[:300]} if out.get("isError") else {"result": value}
     try:
         return request_json(url, arguments)
     except urllib.error.HTTPError as error:  # a tool refusing its arguments is feedback for the model, not the end of the job
@@ -1104,7 +1130,7 @@ class MemorySystem:
 
     def _act(self, request, world, stored):
         now = self.db.execute("SELECT now FROM state").fetchone()[0]
-        url = world.get("tools_url")
+        url = world.get("tools_url") or ("mcp:" + world["mcp_url"].rstrip("/") if world.get("mcp_url") else None)  # plain HTTP tools first, MCP when only that is given
         memory = self._act_memory(request, now)
         if not url:
             return self._action_report(request, "the app tool endpoint was unavailable", memory, [])

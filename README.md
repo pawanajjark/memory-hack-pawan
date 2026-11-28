@@ -27,7 +27,7 @@ To enforce the real request budgets locally, run `python3 -m harness.proxy --por
 ## Tests
 
 ```bash
-python3 -m unittest discover -s tests        # 103 tests, no network or model needed
+python3 -m unittest discover -s tests        # 107 tests, no network or model needed
 ```
 
 Live-run reports, with scores and what changed, are in [test_reports/](test_reports/). Their scores come from the offline keyword judge and swing by about 9 points between runs; they are not hidden-test results.

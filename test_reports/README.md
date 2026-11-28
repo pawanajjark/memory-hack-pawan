@@ -22,3 +22,4 @@ Reports describe checks observed in this session on 28 November 2026. Scores fro
 - [Ingest design (87.3)](ingest-design.md)
 - [Commitment gate for calendar writes (85.2)](flight-gate.md)
 - [Forgetting signature and prefilter fix (84.1 average)](forget-signature.md)
+- [MCP-only actions (85.5)](mcp-only.md)
